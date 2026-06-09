@@ -1,0 +1,299 @@
+"""
+TASK 1: Credit Scoring Model
+Objective: Predict an individual's creditworthiness using past financial data.
+Approach: Classification algorithms - Logistic Regression, Decision Trees, Random Forest
+"""
+
+import numpy as np
+import pandas as pd
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler, LabelEncoder
+from sklearn.linear_model import LogisticRegression
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import (
+    accuracy_score, precision_score, recall_score,
+    f1_score, roc_auc_score, classification_report, confusion_matrix
+)
+import matplotlib.pyplot as plt
+import seaborn as sns
+import warnings
+warnings.filterwarnings('ignore')
+
+
+# ─────────────────────────────────────────────
+# 1. GENERATE SYNTHETIC FINANCIAL DATASET
+# ─────────────────────────────────────────────
+def generate_dataset(n_samples=1000, random_state=42):
+    """
+    Simulates a credit dataset with features:
+    income, debts, payment_history, credit_score, loan_amount,
+    employment_years, num_credit_accounts, default (target)
+    """
+    np.random.seed(random_state)
+
+    income              = np.random.normal(50000, 20000, n_samples).clip(10000, 150000)
+    debts               = np.random.normal(15000, 8000,  n_samples).clip(0,     80000)
+    payment_history     = np.random.randint(0, 101, n_samples)          # % on-time payments
+    credit_score        = np.random.normal(650, 80, n_samples).clip(300, 850)
+    loan_amount         = np.random.normal(20000, 10000, n_samples).clip(1000, 60000)
+    employment_years    = np.random.randint(0, 31, n_samples)
+    num_credit_accounts = np.random.randint(1, 11, n_samples)
+
+    # Creditworthiness score → binary target
+    score = (
+          0.35 * (income / 150000)
+        + 0.25 * (payment_history / 100)
+        + 0.20 * ((credit_score - 300) / 550)
+        - 0.15 * (debts / 80000)
+        + 0.05 * (employment_years / 30)
+    )
+    default = (score + np.random.normal(0, 0.1, n_samples) < 0.45).astype(int)
+
+    df = pd.DataFrame({
+        'income':               income.astype(int),
+        'debts':                debts.astype(int),
+        'payment_history':      payment_history,
+        'credit_score':         credit_score.astype(int),
+        'loan_amount':          loan_amount.astype(int),
+        'employment_years':     employment_years,
+        'num_credit_accounts':  num_credit_accounts,
+        'default':              default            # 1 = default, 0 = creditworthy
+    })
+    return df
+
+
+# ─────────────────────────────────────────────
+# 2. FEATURE ENGINEERING
+# ─────────────────────────────────────────────
+def feature_engineering(df):
+    """Derive additional meaningful financial ratios."""
+    df = df.copy()
+    df['debt_to_income_ratio']  = df['debts'] / (df['income'] + 1)
+    df['loan_to_income_ratio']  = df['loan_amount'] / (df['income'] + 1)
+    df['payment_credit_score']  = df['payment_history'] * df['credit_score'] / 100
+    df['financial_stability']   = df['employment_years'] * df['income'] / 1e6
+    return df
+
+
+# ─────────────────────────────────────────────
+# 3. PREPROCESSING
+# ─────────────────────────────────────────────
+def preprocess(df, target='default', test_size=0.2, random_state=42):
+    """Split and scale the dataset."""
+    X = df.drop(columns=[target])
+    y = df[target]
+
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=test_size, random_state=random_state, stratify=y
+    )
+
+    scaler  = StandardScaler()
+    X_train = scaler.fit_transform(X_train)
+    X_test  = scaler.transform(X_test)
+
+    return X_train, X_test, y_train, y_test, scaler, list(X.columns)
+
+
+# ─────────────────────────────────────────────
+# 4. TRAIN MODELS
+# ─────────────────────────────────────────────
+def train_models(X_train, y_train):
+    models = {
+        'Logistic Regression': LogisticRegression(max_iter=1000, random_state=42),
+        'Decision Tree':       DecisionTreeClassifier(max_depth=6, random_state=42),
+        'Random Forest':       RandomForestClassifier(n_estimators=100, max_depth=8, random_state=42),
+    }
+    trained = {}
+    for name, model in models.items():
+        model.fit(X_train, y_train)
+        trained[name] = model
+        print(f"  ✓ Trained: {name}")
+    return trained
+
+
+# ─────────────────────────────────────────────
+# 5. EVALUATE MODELS
+# ─────────────────────────────────────────────
+def evaluate_models(models, X_test, y_test):
+    results = {}
+    print("\n" + "="*65)
+    print(f"{'Model':<25} {'Precision':>9} {'Recall':>7} {'F1':>7} {'ROC-AUC':>9}")
+    print("="*65)
+
+    for name, model in models.items():
+        y_pred  = model.predict(X_test)
+        y_proba = model.predict_proba(X_test)[:, 1]
+
+        metrics = {
+            'Accuracy':  accuracy_score(y_test, y_pred),
+            'Precision': precision_score(y_test, y_pred),
+            'Recall':    recall_score(y_test, y_pred),
+            'F1-Score':  f1_score(y_test, y_pred),
+            'ROC-AUC':   roc_auc_score(y_test, y_proba),
+        }
+        results[name] = metrics
+
+        print(f"{name:<25} {metrics['Precision']:>9.4f} {metrics['Recall']:>7.4f} "
+              f"{metrics['F1-Score']:>7.4f} {metrics['ROC-AUC']:>9.4f}")
+
+    print("="*65)
+    return results
+
+
+# ─────────────────────────────────────────────
+# 6. VISUALISATIONS
+# ─────────────────────────────────────────────
+def plot_results(models, results, X_test, y_test, feature_names):
+    fig, axes = plt.subplots(2, 2, figsize=(14, 10))
+    fig.suptitle('Credit Scoring Model — Evaluation Dashboard', fontsize=16, fontweight='bold')
+
+    # (a) Metrics comparison bar chart
+    ax = axes[0, 0]
+    metric_names = ['Accuracy', 'Precision', 'Recall', 'F1-Score', 'ROC-AUC']
+    x = np.arange(len(metric_names))
+    width = 0.25
+    colors = ['#2196F3', '#4CAF50', '#FF9800']
+
+    for i, (name, metrics) in enumerate(results.items()):
+        vals = [metrics[m] for m in metric_names]
+        ax.bar(x + i * width, vals, width, label=name, color=colors[i], alpha=0.85)
+
+    ax.set_xticks(x + width)
+    ax.set_xticklabels(metric_names, rotation=15)
+    ax.set_ylim(0, 1.05)
+    ax.set_title('Model Performance Metrics')
+    ax.legend(fontsize=8)
+    ax.set_ylabel('Score')
+
+    # (b) Confusion matrix — best model (Random Forest)
+    ax = axes[0, 1]
+    best_model = models['Random Forest']
+    y_pred = best_model.predict(X_test)
+    cm = confusion_matrix(y_test, y_pred)
+    sns.heatmap(cm, annot=True, fmt='d', cmap='Blues', ax=ax,
+                xticklabels=['Creditworthy', 'Default'],
+                yticklabels=['Creditworthy', 'Default'])
+    ax.set_title('Confusion Matrix — Random Forest')
+    ax.set_xlabel('Predicted')
+    ax.set_ylabel('Actual')
+
+    # (c) ROC curves
+    ax = axes[1, 0]
+    from sklearn.metrics import roc_curve
+    for (name, model), color in zip(models.items(), colors):
+        y_proba = model.predict_proba(X_test)[:, 1]
+        fpr, tpr, _ = roc_curve(y_test, y_proba)
+        auc = results[name]['ROC-AUC']
+        ax.plot(fpr, tpr, color=color, lw=2, label=f"{name} (AUC={auc:.3f})")
+    ax.plot([0, 1], [0, 1], 'k--', lw=1)
+    ax.set_xlabel('False Positive Rate')
+    ax.set_ylabel('True Positive Rate')
+    ax.set_title('ROC Curves')
+    ax.legend(fontsize=8)
+
+    # (d) Feature importances — Random Forest
+    ax = axes[1, 1]
+    importances = best_model.feature_importances_
+    indices = np.argsort(importances)[::-1]
+    ax.barh(range(len(feature_names)),
+            importances[indices],
+            color='#4CAF50', alpha=0.85)
+    ax.set_yticks(range(len(feature_names)))
+    ax.set_yticklabels([feature_names[i] for i in indices], fontsize=8)
+    ax.set_xlabel('Importance')
+    ax.set_title('Feature Importances — Random Forest')
+
+    plt.tight_layout()
+    plt.savefig('credit_scoring_results.png', dpi=150, bbox_inches='tight')
+    print("\n  📊 Plot saved → credit_scoring_results.png")
+    plt.show()
+
+
+# ─────────────────────────────────────────────
+# 7. PREDICT NEW APPLICANT
+# ─────────────────────────────────────────────
+def predict_applicant(model, scaler, feature_names):
+    """
+    Example: predict creditworthiness for a single new applicant.
+    Adjust the values below to test different profiles.
+    """
+    new_applicant = {
+        'income':               55000,
+        'debts':                12000,
+        'payment_history':      85,
+        'credit_score':         700,
+        'loan_amount':          18000,
+        'employment_years':     5,
+        'num_credit_accounts':  4,
+        # engineered features
+        'debt_to_income_ratio': 12000 / 55001,
+        'loan_to_income_ratio': 18000 / 55001,
+        'payment_credit_score': 85 * 700 / 100,
+        'financial_stability':  5 * 55000 / 1e6,
+    }
+
+    X_new = pd.DataFrame([new_applicant])[feature_names]
+    X_scaled = scaler.transform(X_new)
+
+    prediction = model.predict(X_scaled)[0]
+    probability = model.predict_proba(X_scaled)[0]
+
+    print("\n" + "─"*40)
+    print("  NEW APPLICANT PREDICTION")
+    print("─"*40)
+    print(f"  Creditworthy probability : {probability[0]:.2%}")
+    print(f"  Default probability      : {probability[1]:.2%}")
+    print(f"  Decision                 : {'⚠ LIKELY DEFAULT' if prediction == 1 else '✅ CREDITWORTHY'}")
+    print("─"*40)
+
+
+# ─────────────────────────────────────────────
+# MAIN
+# ─────────────────────────────────────────────
+if __name__ == '__main__':
+    print("=" * 65)
+    print("  TASK 1: CREDIT SCORING MODEL")
+    print("=" * 65)
+
+    # Step 1 – Data
+    print("\n[1] Generating synthetic financial dataset …")
+    df = generate_dataset(n_samples=1000)
+    print(f"    Shape: {df.shape}  |  Default rate: {df['default'].mean():.1%}")
+    print(df.describe().round(1).to_string())
+
+    # Step 2 – Feature engineering
+    print("\n[2] Feature engineering …")
+    df = feature_engineering(df)
+    print(f"    Features after engineering: {df.shape[1] - 1}")
+
+    # Step 3 – Preprocess
+    print("\n[3] Preprocessing (train/test split + scaling) …")
+    X_train, X_test, y_train, y_test, scaler, feature_names = preprocess(df)
+    print(f"    Train: {len(X_train)}  |  Test: {len(X_test)}")
+
+    # Step 4 – Train
+    print("\n[4] Training models …")
+    models = train_models(X_train, y_train)
+
+    # Step 5 – Evaluate
+    print("\n[5] Evaluating models …")
+    results = evaluate_models(models, X_test, y_test)
+
+    # Best model detail
+    best_name = max(results, key=lambda k: results[k]['ROC-AUC'])
+    print(f"\n  🏆 Best model (ROC-AUC): {best_name}")
+    print("\n  Classification Report — " + best_name)
+    y_pred_best = models[best_name].predict(X_test)
+    print(classification_report(y_test, y_pred_best,
+                                 target_names=['Creditworthy', 'Default']))
+
+    # Step 6 – Visualise
+    print("\n[6] Generating visualisations …")
+    plot_results(models, results, X_test, y_test, feature_names)
+
+    # Step 7 – Predict
+    print("\n[7] Predicting a new applicant …")
+    predict_applicant(models[best_name], scaler, feature_names)
+
+    print("\n✅ Done.")
